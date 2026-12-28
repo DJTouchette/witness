@@ -7,6 +7,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-28
+
 ### Fixed
 
 - C# selection follows C#'s name visibility instead of `using` directives alone.
@@ -432,7 +434,10 @@ Read this section before upgrading. Two of these will change what your CI does.
 - `witness select` with `json`, `paths` and `exec` output.
 - Go library API (`pkg/witness`) and embeddable CLI (`pkg/embedded`).
 
-[Unreleased]: https://github.com/DJTouchette/witness/compare/v0.4.2...HEAD
+[Unreleased]: https://github.com/DJTouchette/witness/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/DJTouchette/witness/compare/v0.6.0...v0.7.0
+[0.6.0]: https://github.com/DJTouchette/witness/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/DJTouchette/witness/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/DJTouchette/witness/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/DJTouchette/witness/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/DJTouchette/witness/compare/v0.3.0...v0.4.0
