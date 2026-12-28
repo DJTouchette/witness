@@ -57,8 +57,15 @@ MSBuildProjectDirectory, and filename-only import globs. Properties/imports are
 collected before ProjectReference items. Includes in imported files remain
 relative to the owning project; import paths are relative to the importing file.
 Backslashes are normalized; missing or case-mismatched references fail closed
-on case-sensitive filesystems. Conventional Microsoft.NET.Sdk/Web/Worker/Razor
-projects are recognized; custom SDKs require mappings.
+on case-sensitive filesystems. Conventional Microsoft.NET.Sdk/Web/Worker/Razor/
+BlazorWebAssembly and MSTest.Sdk projects are recognized; other SDKs require mappings.
+
+`Compile`, `Content`, `EmbeddedResource`, `None` and `AdditionalFiles` items that
+include files from outside the project directory make that project an owner of
+those files. An unresolvable `Compile` include is incomplete coverage; unresolvable
+content paths and target-time items are not reported. An affected project named
+`*.Tests`/`*.Test`/`*.Specs` without a recognized framework is reported unless it
+sets `IsTestProject` to false.
 
 Conditions are not an MSBuild interpreter: literal references from all branches
 are included as a superset. Conditional/unknown property values used by a reference

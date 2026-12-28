@@ -167,7 +167,7 @@ func (r *resolver) resolve(f string) ([]runner.Command, error) {
 	switch strings.ToLower(path.Ext(f)) {
 	case ".rs":
 		return r.rust(f)
-	case ".cs", ".csproj", ".fsproj", ".vbproj", ".sln", ".slnx", ".props", ".targets":
+	case ".cs", ".razor", ".cshtml", ".resx", ".csproj", ".fsproj", ".vbproj", ".sln", ".slnx", ".props", ".targets":
 		return r.dotnet(f)
 	case ".js", ".jsx", ".ts", ".tsx", ".mjs", ".mts", ".cjs", ".cts":
 		return r.node(f)
