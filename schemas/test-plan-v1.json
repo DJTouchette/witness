@@ -33,7 +33,7 @@
         "suites",
         "unknown"
       ],
-      "description": "suites means all identified owners in the documented discovery scope are accounted for, not proof of runtime test success. Unknown ownership/imports produce unknown."
+      "description": "suites means all identified owners in the documented discovery scope are accounted for, not proof of runtime test success. selection means at least one command is narrowed to selected tests. Unknown ownership/imports produce unknown."
     },
     "selection": {
       "type": [

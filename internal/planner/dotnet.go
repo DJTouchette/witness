@@ -12,6 +12,8 @@ import (
 
 type dotProject struct {
 	Test        bool
+	VSTest      bool // runs through the VSTest adapter, whose --filter syntax is known
+	Platform    bool // may run through Microsoft.Testing.Platform, which has its own
 	NotTest     bool // IsTestProject is literally and unconditionally false
 	Refs        []string
 	Links       []string // repository-relative patterns of files included from outside the project
@@ -126,6 +128,12 @@ func (r *resolver) dotnet(f string) ([]runner.Command, error) {
 		return nil, errors.Join(append(append(r.projectGraphIssues(), unrecognized...), fmt.Errorf("no test project covers %s (including transitively)", f))...)
 	}
 	sort.Strings(targets)
+	if r.dotFiles == nil {
+		r.dotFiles = map[string][]string{}
+	}
+	for _, p := range targets {
+		r.dotFiles[p] = append(r.dotFiles[p], f)
+	}
 	var cmds []runner.Command
 	for _, p := range targets {
 		cmds = append(cmds, runner.Command{Cwd: ".", Lang: "dotnet", Argv: []string{"dotnet", "test", "./" + p}, Reason: "whole test project from static ProjectReference superset (conditional literal edges included)"})

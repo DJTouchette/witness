@@ -113,6 +113,9 @@ func Build(root string, result *selector.SelectResult) (*Plan, error) {
 	if result.Summary.Filtered > 0 {
 		p.Diagnostics = append(p.Diagnostics, "selection filters do not narrow whole-suite plans; review every command before execution")
 	}
+	if len(errs) == 0 && r.filterDotnet(p.Commands, result) {
+		p.Coverage = "selection"
+	}
 	if len(errs) > 0 {
 		p.Status = "incomplete"
 		p.Coverage = "unknown"
@@ -137,6 +140,7 @@ type resolver struct {
 	scanned               bool
 	projectIssuesReported bool
 	boundaryErr           error
+	dotFiles              map[string][]string // test project -> planned files that affect it
 }
 
 func (r *resolver) resolve(f string) ([]runner.Command, error) {

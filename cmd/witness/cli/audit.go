@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/djtouchette/witness/internal/planner"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -89,7 +90,13 @@ func newAuditCmd() *cobra.Command {
 				if p.Status != want {
 					row.Failures = append(row.Failures, "status: "+p.Status+", want "+want)
 				}
-				if c.ExpectedCoverage != "" && p.Coverage != c.ExpectedCoverage {
+				// Audits pin which projects run. Class filters shift with every
+				// new test, so a case that names none accepts any.
+				filtered := false
+				for _, got := range p.Commands {
+					filtered = filtered || len(planner.WithoutFilter(got).Argv) != len(got.Argv)
+				}
+				if c.ExpectedCoverage != "" && p.Coverage != c.ExpectedCoverage && !(filtered && c.ExpectedCoverage == "suites") {
 					row.Failures = append(row.Failures, "coverage: "+p.Coverage+", want "+c.ExpectedCoverage)
 				}
 				if c.ExpectedCommandCount != nil && len(p.Commands) != *c.ExpectedCommandCount {
@@ -114,7 +121,7 @@ func newAuditCmd() *cobra.Command {
 				for _, want := range c.ExpectedCommands {
 					found := false
 					for _, got := range p.Commands {
-						if got.Cwd == want.Cwd && reflect.DeepEqual(got.Argv, want.Argv) {
+						if got.Cwd == want.Cwd && (reflect.DeepEqual(got.Argv, want.Argv) || reflect.DeepEqual(planner.WithoutFilter(got).Argv, want.Argv)) {
 							found = true
 						}
 					}

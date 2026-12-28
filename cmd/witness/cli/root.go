@@ -772,10 +772,26 @@ func testCommands(root string, r *recon.Recon, result *selector.SelectResult, sf
 		return nil, planErr
 	}
 	cmds := plan.Commands
+	if useFull || hasFilterArg(passthrough) {
+		// A full-suite fallback means what it says. Otherwise dotnet accepts one
+		// --filter, and the caller's wins, over the whole project.
+		for i := range cmds {
+			cmds[i] = planner.WithoutFilter(cmds[i])
+		}
+	}
 	for i := range cmds {
 		cmds[i].Argv = append(cmds[i].Argv, passthrough...)
 	}
 	return cmds, nil
+}
+
+func hasFilterArg(args []string) bool {
+	for _, a := range args {
+		if a == "--filter" || strings.HasPrefix(a, "--filter=") || strings.HasPrefix(a, "--filter:") {
+			return true
+		}
+	}
+	return false
 }
 
 // detectFramework names the ecosystem recon's overview points at: the primary

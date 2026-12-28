@@ -3,11 +3,12 @@ package e2e
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -27,6 +28,19 @@ var csharpDependents = map[string][]string{
 	"src/Shop/Ledger/Book.cs":         {"AliasTests"},
 	"src/Shop/Storage/MemoryStore.cs": {"MemoryStoreContract"},
 	"shared/Slug.cs":                  {"LinkedFileTests"},
+}
+
+// csharpRuntimeDependents continues the table with files whose ranked selection
+// is not exact: used through project-wide directives or found at run time. The
+// planned commands must still run every test listed.
+var csharpRuntimeDependents = map[string][]string{
+	"src/Shop/Text/Casing.cs":            {"GlobalStaticTests"},
+	"src/Shop/Text/Repeating.cs":         {"MethodGroupTests"},
+	"src/Shop/Kits/Box.cs":               {"GlobalAliasTests"},
+	"src/Shop/Kits/Crate.cs":             {"NestedTests"},
+	"src/Shop/Kits/BagQueries.cs":        {"QueryTests"},
+	"src/Shop/Handlers/RefundHandler.cs": {"RefundHandlerTests", "ScannedHandlerTests"},
+	"src/Shop/Handlers/CancelHandler.cs": {"ScannedHandlerTests"},
 }
 
 // Exact on purpose: a missing test is a false green, and an extra one (the
@@ -69,63 +83,177 @@ func TestCSharpHelperIsNotItsOwnTest(t *testing.T) {
 	}
 }
 
+type plannedCommand struct {
+	Argv   []string
+	Reason string
+}
+
+func (r *repo) plan(t *testing.T, args ...string) []plannedCommand {
+	t.Helper()
+	var p struct {
+		Status, Coverage string
+		Commands         []plannedCommand
+	}
+	res := r.run(t, append([]string{"select", "--format", "plan"}, args...)...)
+	if err := json.Unmarshal([]byte(res.stdout), &p); err != nil || p.Status != "ready" {
+		t.Fatalf("status %q: %v\n%s\n%s", p.Status, err, res.stdout, res.stderr)
+	}
+	filtered := false
+	for _, c := range p.Commands {
+		filtered = filtered || len(c.Argv) == 5
+	}
+	if want := map[bool]string{true: "selection", false: "suites"}[filtered]; p.Coverage != want {
+		t.Errorf("coverage = %q, want %q", p.Coverage, want)
+	}
+	return p.Commands
+}
+
+func filterFor(t *testing.T, cmds []plannedCommand, project string) (filter, reason string) {
+	t.Helper()
+	for _, c := range cmds {
+		if strings.Contains(c.Argv[2], project) {
+			if len(c.Argv) == 5 && c.Argv[3] == "--filter" {
+				return c.Argv[4], c.Reason
+			}
+			return "", c.Reason
+		}
+	}
+	t.Fatalf("no command for %s in %v", project, cmds)
+	return "", ""
+}
+
+func TestCSharpPlanFiltersToAffectedClasses(t *testing.T) {
+	r := newRepo(t, "csharp-visibility")
+	filter, _ := filterFor(t, r.plan(t, "src/Shop/Tax/TaxTable.cs"), "Shop.Tests")
+	if want := "FullyQualifiedName~Shop.Tests.GlobalUsingTests|FullyQualifiedName~Shop.Tests.InterpolationTests"; filter != want {
+		t.Errorf("filter = %q, want %q", filter, want)
+	}
+	// The scanning test runs although nothing connects it to the handler.
+	filter, _ = filterFor(t, r.plan(t, "src/Shop/Handlers/RefundHandler.cs"), "Kits.Tests")
+	for _, want := range []string{"Kits.Tests.RefundHandlerTests", "Kits.Tests.ScannedHandlerTests"} {
+		if !strings.Contains(filter, want) {
+			t.Errorf("filter %q lacks %s", filter, want)
+		}
+	}
+	if strings.Contains(filter, "IdleTests") {
+		t.Errorf("filter %q runs an unrelated class", filter)
+	}
+}
+
+func TestCSharpPlanRunsWholeProjectWhenUnsure(t *testing.T) {
+	r := newRepo(t, "csharp-visibility")
+	r.write(t, "src/Shop/Properties/Marks.cs", "[assembly: System.CLSCompliant(false)]\n")
+	r.git(t, "add", "-A")
+	r.git(t, "commit", "-q", "-m", "assembly attributes")
+	for file, reason := range map[string]string{
+		"src/Shop/Handlers/CancelHandler.cs": "no selected test covers",
+		"src/Shop/Shop.csproj":               "is not indexed C#",
+		"src/Shop/Properties/Marks.cs":       "no selected test covers",
+	} {
+		if filter, why := filterFor(t, r.plan(t, file), "Kits.Tests"); filter != "" || !strings.Contains(why, reason) {
+			t.Errorf("%s: filter %q, reason %q; want whole project because %q", file, filter, why, reason)
+		}
+	}
+	if filter, _ := filterFor(t, r.plan(t, "tests/Kits.Tests/GlobalUsings.cs"), "Kits.Tests"); filter != "" {
+		t.Errorf("global usings: filter %q, want whole project", filter)
+	}
+	// One untraceable file in a change widens it all.
+	if filter, _ := filterFor(t, r.plan(t, "src/Shop/Tax/TaxTable.cs", "src/Shop/Handlers/CancelHandler.cs"), "Shop.Tests"); filter != "" {
+		t.Errorf("mixed change: filter %q, want whole project", filter)
+	}
+}
+
+// dotnet takes one --filter; the caller's must not collide with witness's.
+func TestCSharpCallerFilterReplacesPlannedOne(t *testing.T) {
+	r := newRepo(t, "csharp-visibility")
+	res := r.run(t, "select", "--format", "exec", "src/Shop/Tax/TaxTable.cs", "--", "--filter", "Category=Unit")
+	if strings.Contains(res.stdout, "FullyQualifiedName") || !strings.Contains(res.stdout, "--filter Category=Unit") {
+		t.Errorf("commands = %s%s", res.stdout, res.stderr)
+	}
+}
+
 func TestCSharpLinkedSourcePlansItsConsumers(t *testing.T) {
 	r := newRepo(t, "csharp-visibility")
 	res := r.run(t, "select", "--format", "exec", "shared/Slug.cs")
-	if got := strings.TrimSpace(res.stdout); got != "dotnet test ./tests/Shop.Tests/Shop.Tests.csproj" {
+	if got := strings.TrimSpace(res.stdout); got != "dotnet test ./tests/Shop.Tests/Shop.Tests.csproj --filter 'FullyQualifiedName~Shop.Tests.LinkedFileTests'" {
 		t.Errorf("commands = %q\n%s", got, res.stderr)
 	}
 }
 
-// Opt-in: builds the fixture once, then breaks one source file at a time and
-// records which test classes really fail. Needs an SDK and NuGet access.
+// Opt-in: builds the fixture once, then breaks one source file at a time. Each
+// time it runs every test, then exactly what witness plans, and requires both to
+// report the same failures: a filter may skip tests, never a failing one. Needs
+// an SDK and NuGet access.
 //
 //	WITNESS_DOTNET=$(which dotnet) go test ./internal/e2e -run AgainstDotnet
 func TestCSharpSelectionAgainstDotnet(t *testing.T) {
 	tool := os.Getenv("WITNESS_DOTNET")
 	if tool == "" {
-		t.Skip("set WITNESS_DOTNET to an SDK binary to check the table against real test runs")
+		t.Skip("set WITNESS_DOTNET to an SDK binary to check selection against real test runs")
 	}
 	r := newRepo(t, "csharp-visibility")
-	dotnet := func(t *testing.T, fault string, args ...string) (string, error) {
+	failed := regexp.MustCompile(`(?m)^\s*Failed \w+\.Tests\.(\w+)[.+]`)
+	total := regexp.MustCompile(`Total:\s*(\d+)`)
+	run := func(t *testing.T, fault string, args ...string) (failures []string, count int) {
+		t.Helper()
 		cmd := exec.Command(tool, args...)
 		cmd.Dir = r.root
 		cmd.Env = append(os.Environ(), "SHOP_FAULT="+fault)
 		out, err := cmd.CombinedOutput()
-		return string(out), err
+		var exit *exec.ExitError
+		if err != nil && !errors.As(err, &exit) {
+			t.Fatal(err)
+		}
+		m := total.FindSubmatch(out)
+		if m == nil {
+			t.Fatalf("%v ran no tests\n%s", args, out)
+		}
+		count, _ = strconv.Atoi(string(m[1]))
+		for _, m := range failed.FindAllStringSubmatch(string(out), -1) {
+			if !slices.Contains(failures, m[1]) {
+				failures = append(failures, m[1])
+			}
+		}
+		return failures, count
 	}
-	projects := []string{"tests/Shop.Tests", "tests/Billing.Tests"}
+	projects := []string{"tests/Shop.Tests", "tests/Kits.Tests", "tests/Billing.Tests"}
 	for _, p := range projects {
-		if out, err := dotnet(t, "", "test", p); err != nil {
-			t.Fatalf("unbroken fixture must pass: %v\n%s", err, out)
+		if failures, _ := run(t, "", "test", p); len(failures) > 0 {
+			t.Fatalf("unbroken fixture must pass: %v", failures)
 		}
 	}
-	failed := regexp.MustCompile(`(?m)^\s*Failed \w+\.Tests\.(\w+)\.`)
-	for file, want := range csharpDependents {
+	table := maps.Clone(csharpDependents)
+	maps.Copy(table, csharpRuntimeDependents)
+	plans := map[string][]plannedCommand{} // the harness changes directory, so not in parallel
+	for file := range table {
+		plans[file] = r.plan(t, file)
+	}
+	for file, want := range table {
 		t.Run(file, func(t *testing.T) {
 			t.Parallel()
 			fault := strings.TrimPrefix(file, "src/Shop/")
 			if file == "shared/Slug.cs" {
 				fault = "Slug"
 			}
-			got := []string{}
+			var all, planned []string
+			everything, chosen := 0, 0
 			for _, p := range projects {
-				out, err := dotnet(t, fault, "test", p, "--no-build")
-				var exit *exec.ExitError
-				if err != nil && !errors.As(err, &exit) {
-					t.Fatal(err)
-				}
-				for _, m := range failed.FindAllStringSubmatch(out, -1) {
-					// Inherited tests are reported on the class that ran them.
-					if !slices.Contains(got, m[1]) {
-						got = append(got, m[1])
-					}
-				}
+				f, n := run(t, fault, "test", p, "--no-build")
+				all, everything = append(all, f...), everything+n
 			}
-			slices.Sort(got)
-			if !slices.Equal(got, want) {
-				t.Errorf("breaking %s fails %v, table says %v", filepath.Base(file), got, want)
+			for _, c := range plans[file] {
+				f, n := run(t, fault, append(slices.Clone(c.Argv[1:]), "--no-build")...)
+				planned, chosen = append(planned, f...), chosen+n
 			}
+			slices.Sort(all)
+			slices.Sort(planned)
+			if !slices.Equal(all, want) {
+				t.Errorf("breaking it fails %v, table says %v", all, want)
+			}
+			if !slices.Equal(planned, all) {
+				t.Errorf("planned commands catch %v of %v", planned, all)
+			}
+			t.Logf("ran %d of %d tests", chosen, everything)
 		})
 	}
 }

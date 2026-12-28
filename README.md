@@ -94,7 +94,7 @@ The default planner uses:
 | Stack | Scope and command |
 |---|---|
 | Rust | Nearest `Cargo.toml` and reverse in-repository Cargo path dependencies; `cargo test --manifest-path ...`, `--workspace` for workspace manifests. No `.rs` path/name filters. |
-| .NET | Actual `.csproj`/`.fsproj`/`.vbproj` ownership, test SDK/framework evidence transitive `ProjectReference` closure, and linked `Compile`/content items; one `dotnet test ./actual.csproj` per test project. |
+| .NET | Actual `.csproj`/`.fsproj`/`.vbproj` ownership, test SDK/framework evidence transitive `ProjectReference` closure, and linked `Compile`/content items; one `dotnet test ./actual.csproj` per test project, narrowed with `--filter` to affected C# test classes when that is safe. |
 | JavaScript/TypeScript | Nearest package and test config; declared Vitest, Jest or Playwright dependency; package manager from `packageManager`/lockfiles. Vitest runs once, Jest watch is disabled. No unconditional Jest or implicit npx installation. |
 | Go/Python/Ruby/Elixir/JVM | Existing precise selectors when the selection has no reported gaps and an owning manifest is known; otherwise whole owning manifest suites. |
 | PHP/Dart/Swift | Whole manifest-backed suites through the existing language adapters. |

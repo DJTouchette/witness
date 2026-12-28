@@ -90,6 +90,33 @@ is limited to 200,000 entries. Explicit import globs inspect their named directo
 including hidden/build directories; they do not silently use discovery exclusions.
 Limits and unsupported evaluation are diagnostics, not proof of absent references.
 
+## C# class filters
+
+An affected test project is narrowed to `--filter "FullyQualifiedName~Ns.Class|..."`
+for the classes that can reach the change. References are followed to the end, not
+to the ranked list's depth. Also included are ranked tests, and every test whose
+code can reach runtime wiring: web hosts, `HttpClient`, assembly scanning,
+`Activator`, other processes, EF migrations.
+
+The whole project runs, and the command's `reason` says why, when:
+
+- the selection reported a gap, truncation or incomplete traversal;
+- a changed file is not readable C#, was deleted, carries assembly attributes,
+  changes global usings, or reaches no test by name;
+- a fixture that runs without being named (`CollectionDefinition`, `SetUpFixture`,
+  `AssemblyInitialize`, SpecFlow bindings) is affected or uses runtime wiring;
+- the project may use Microsoft.Testing.Platform, lacks `Microsoft.NET.Test.Sdk`,
+  depends on F# or VB, or renames tests with `TestName`;
+- no class or every class would be picked, or the filter would exceed 6000 characters.
+
+This remains static analysis. It cannot see a third-party library that discovers
+types without any of the names above, or a removed overload or extension method
+whose callers now bind to a different one. To always run a project whole, map it in
+`.witness.json`. A `--filter` passed after `--` replaces the planned one.
+
+`witness audit` cases pin projects: an expected command without a filter also
+matches its narrowed form.
+
 ## Physical paths and execution
 
 Changed paths, selected test paths, manifests, configured cwd and inferred cwd
