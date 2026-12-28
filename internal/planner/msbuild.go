@@ -97,8 +97,12 @@ func (s *msScan) file(f string, conditional bool) {
 	}
 	s.active[f] = true
 	defer delete(s.active, f)
-	if sdk := doc.attr("Sdk"); sdk != "" && sdk != "Microsoft.NET.Sdk" && sdk != "Microsoft.NET.Sdk.Web" && sdk != "Microsoft.NET.Sdk.Worker" && sdk != "Microsoft.NET.Sdk.Razor" {
-		s.issue(f, "custom SDK requires explicit suite mappings: "+sdk)
+	switch sdk, _, _ := strings.Cut(doc.attr("Sdk"), "/"); sdk {
+	case "", "Microsoft.NET.Sdk", "Microsoft.NET.Sdk.Web", "Microsoft.NET.Sdk.Worker", "Microsoft.NET.Sdk.Razor", "Microsoft.NET.Sdk.BlazorWebAssembly":
+	case "MSTest.Sdk":
+		s.result.Test = true
+	default:
+		s.issue(f, "custom SDK requires explicit suite mappings: "+doc.attr("Sdk"))
 	}
 	s.nodes(doc.Children, f, conditional, false)
 }
@@ -118,6 +122,9 @@ func (s *msScan) nodes(nodes []msNode, f string, conditional, inTarget bool) {
 				}
 				if key == "istestproject" && (!ok || !strings.EqualFold(value, "false")) {
 					s.result.Test = true
+				}
+				if key == "istestproject" {
+					s.result.NotTest = ok && !cond && !target && p.attr("Condition") == "" && strings.EqualFold(value, "false")
 				}
 				switch key {
 				case "importdirectorybuildprops", "importdirectorybuildtargets", "directorybuildpropspath", "directorybuildtargetspath", "custombeforemicrosoftcommontargets", "customaftermicrosoftcommontargets":
@@ -167,8 +174,12 @@ func (s *msScan) nodes(nodes []msNode, f string, conditional, inTarget bool) {
 				s.issue(f, "dynamic PackageReference may define test-project identity")
 			}
 			switch strings.ToLower(n.attr("Include")) {
-			case "microsoft.net.test.sdk", "xunit", "nunit", "mstest.testframework":
+			case "microsoft.net.test.sdk", "xunit", "xunit.v3", "nunit", "mstest", "mstest.testframework", "tunit":
 				s.result.Test = true
+			}
+		case "Compile", "Content", "EmbeddedResource", "None", "AdditionalFiles":
+			if !target { // target-time items are build outputs, not repository sources
+				s.references = append(s.references, msReference{n, f, cond, target})
 			}
 		default:
 			s.nodes(n.Children, f, cond, target)
@@ -191,7 +202,11 @@ func (r *resolver) inspectProject(f string) dotProject {
 	// MSBuild evaluates properties/imports before items, including items that
 	// appear textually before the final property assignment.
 	for _, ref := range s.references {
-		s.reference(ref)
+		if ref.node.XMLName.Local == "ProjectReference" {
+			s.reference(ref)
+		} else {
+			s.link(ref)
+		}
 	}
 	return s.result
 }
@@ -210,6 +225,37 @@ func projectIssues(projects map[string]dotProject) []error {
 		}
 	}
 	return errs
+}
+
+// link records files an item brings in from outside the project directory. The
+// directory itself is covered by ownership, so ordinary items are ignored.
+func (s *msScan) link(ref msReference) {
+	for _, raw := range strings.Split(ref.node.attr("Include"), ";") {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		value, ok := s.expand(strings.ReplaceAll(raw, "\\", "/"), ref.file)
+		if !ok {
+			// Only source can silently change what a test does here; package
+			// and output paths ($(OutDir), $(NuGetPackageRoot)) are routine in
+			// the other item types.
+			if ref.node.XMLName.Local == "Compile" && !strings.Contains(strings.ToLower(raw), "intermediateoutputpath") {
+				s.issue(ref.file, "unresolved Compile Include "+raw)
+			}
+			continue
+		}
+		pattern, err := s.localPath(path.Dir(s.project), value)
+		if err != nil {
+			if ref.node.XMLName.Local == "Compile" {
+				s.issue(ref.file, "outside Compile Include "+raw)
+			}
+			continue
+		}
+		if dir := path.Dir(s.project); dir != "." && !strings.HasPrefix(pattern, dir+"/") {
+			s.result.Links = append(s.result.Links, pattern)
+		}
+	}
 }
 
 func (s *msScan) reference(ref msReference) {

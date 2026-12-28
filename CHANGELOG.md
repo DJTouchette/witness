@@ -5,6 +5,31 @@ All notable changes to witness are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- C# selection follows C#'s name visibility instead of `using` directives alone.
+  Types reached through an enclosing namespace (`Shop.Tests` seeing `Shop`),
+  project-wide and implicit usings, qualified names, aliases, extension methods,
+  attributes and linked files previously selected no tests. References are
+  limited to projects that can compile against each other.
+- A C# helper in a test project is no longer selected as a test or counted as
+  its own coverage; the tests that use it are selected. Classes that only
+  inherit tests are still tests.
+- .NET plans no longer report `ready` while omitting test projects that use
+  `MSTest`, `xunit.v3`, `TUnit` or `MSTest.Sdk` without
+  `Microsoft.NET.Test.Sdk`, or projects that compile a changed file through a
+  linked item. An affected project named like a test project with no recognized
+  framework makes the plan `incomplete`.
+- `.razor`, `.cshtml` and `.resx` changes resolve to their owning project, and
+  `Microsoft.NET.Sdk.BlazorWebAssembly` is no longer treated as a custom SDK.
+
+### Added
+
+- `TestCSharpSelectionAgainstDotnet` (opt-in, `WITNESS_DOTNET`) breaks fixture
+  sources one at a time and checks selection against real `dotnet test` failures.
+
 ## [0.6.0] — 2026-10-03
 
 ### Added

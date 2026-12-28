@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/djtouchette/recon/pkg/recon"
+	"github.com/djtouchette/witness/internal/csharp"
 )
 
 // RepoIntel is the slice of recon's repo intelligence that the selector needs.
@@ -59,6 +60,24 @@ func Select(r RepoIntel, changedFiles []string, opts SelectOptions) (*SelectResu
 		}
 	}
 
+	// Recon links C# files by using directives alone, which misses every
+	// reference C# resolves through an enclosing namespace, a global using or a
+	// qualified name. Witness adds those edges itself.
+	var cs *csharp.Graph
+	if opts.Root != "" {
+		for _, f := range changedFiles {
+			if csharp.Handles(f) {
+				var err error
+				cs, err = csharp.Load(opts.Root)
+				noteErr(err, "C# references", f)
+				break
+			}
+		}
+	}
+	selectable := func(p string) bool {
+		return isSelectableTest(r, p) && (cs == nil || !cs.LacksTests(p))
+	}
+
 	normalized := make([]string, 0, len(changedFiles))
 	var notIndexed []string
 	var diagnostics []string
@@ -95,7 +114,7 @@ func Select(r RepoIntel, changedFiles []string, opts SelectOptions) (*SelectResu
 		// It does not short-circuit the rest: a changed test still has
 		// importers, co-changed tests and (for shared fixtures) dependents that
 		// this change can break.
-		if isSelectableTest(r, changed) {
+		if selectable(changed) {
 			addCandidate(candidates, changed, 1.0, "changed-test", changed, "")
 		}
 
@@ -103,7 +122,7 @@ func Select(r RepoIntel, changedFiles []string, opts SelectOptions) (*SelectResu
 		tests, err := r.Tests(changed, -1)
 		noteErr(err, "Tests", changed)
 		for _, t := range tests {
-			addTestCandidate(r, candidates, t.Path, 1.0, "direct-test", changed, t.Kind)
+			addTestCandidate(selectable, candidates, t.Path, 1.0, "direct-test", changed, t.Kind)
 		}
 
 		// Step 3: Reverse dependency BFS.
@@ -117,26 +136,41 @@ func Select(r RepoIntel, changedFiles []string, opts SelectOptions) (*SelectResu
 
 			for _, file := range frontier {
 				importers := r.ImportedBy(file)
-				if len(importers) > opts.FanOutCap {
+				if cs != nil && cs.Indexed(file) {
+					// Replaces rather than extends: a directive reaches every
+					// file of its namespace, used or not.
+					importers = cs.ReferencedBy(file)
+				}
+				capped := len(importers) > opts.FanOutCap
+				if capped {
 					diagnostics = append(diagnostics, fmt.Sprintf("%s: import traversal capped at %d importers", file, opts.FanOutCap))
 					// Skip high-fan-out files (utilities) to avoid explosion.
-					continue
+					if cs == nil || !cs.Indexed(file) {
+						continue
+					}
 				}
 				for _, imp := range importers {
 					imp = normalizePath(imp)
+					// A C# reference names the type, so tests holding one are
+					// still worth ranking when the walk itself stops here.
+					if capped && !selectable(imp) {
+						continue
+					}
 					if imp == "" || visited[imp] {
 						continue
 					}
 					visited[imp] = true
-					next = append(next, imp)
+					if !capped {
+						next = append(next, imp)
+					}
 
-					if isSelectableTest(r, imp) {
+					if selectable(imp) {
 						addCandidate(candidates, imp, score, signal, changed, "")
 					} else {
 						impTests, err := r.Tests(imp, -1)
 						noteErr(err, "Tests", imp)
 						for _, t := range impTests {
-							addTestCandidate(r, candidates, t.Path, score, signal, changed, t.Kind)
+							addTestCandidate(selectable, candidates, t.Path, score, signal, changed, t.Kind)
 						}
 					}
 				}
@@ -152,13 +186,13 @@ func Select(r RepoIntel, changedFiles []string, opts SelectOptions) (*SelectResu
 			if file == "" {
 				continue
 			}
-			if isSelectableTest(r, file) {
+			if selectable(file) {
 				addCandidate(candidates, file, score, "co-change", changed, "")
 			} else {
 				pairTests, err := r.Tests(file, -1)
 				noteErr(err, "Tests", file)
 				for _, t := range pairTests {
-					addTestCandidate(r, candidates, t.Path, score, "co-change", changed, t.Kind)
+					addTestCandidate(selectable, candidates, t.Path, score, "co-change", changed, t.Kind)
 				}
 			}
 		}
@@ -282,9 +316,9 @@ func Select(r RepoIntel, changedFiles []string, opts SelectOptions) (*SelectResu
 	}, nil
 }
 
-func addTestCandidate(r RepoIntel, m map[string]*ScoredTest, path string, score float64, signal, forFile, kind string) {
+func addTestCandidate(selectable func(string) bool, m map[string]*ScoredTest, path string, score float64, signal, forFile, kind string) {
 	path = normalizePath(path)
-	if path == "" || !isSelectableTest(r, path) {
+	if path == "" || !selectable(path) {
 		return
 	}
 	addCandidate(m, path, score, signal, forFile, kind)

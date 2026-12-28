@@ -5,13 +5,16 @@ import (
 	"fmt"
 	"path"
 	"sort"
+	"strings"
 
 	"github.com/djtouchette/witness/internal/runner"
 )
 
 type dotProject struct {
 	Test        bool
+	NotTest     bool // IsTestProject is literally and unconditionally false
 	Refs        []string
+	Links       []string // repository-relative patterns of files included from outside the project
 	Issues      []string
 	Conditional bool
 }
@@ -74,11 +77,22 @@ func (r *resolver) dotnet(f string) ([]runner.Command, error) {
 	if err := r.scanProjects(); err != nil {
 		return nil, err
 	}
+	// A linked file is compiled into every project that includes it, whichever
+	// directory it sits in, and may have no owner by location at all.
+	affected := map[string]bool{}
+	for p, meta := range r.projects {
+		for _, link := range meta.Links {
+			if match(link, f) {
+				affected[p] = true
+			}
+		}
+	}
 	owner, err := r.projectOwner(f)
-	if err != nil {
+	if err == nil {
+		affected[owner] = true
+	} else if len(affected) == 0 {
 		return nil, err
 	} // solution/props membership needs an explicit mapping
-	affected := map[string]bool{owner: true}
 	for progress := true; progress; {
 		progress = false
 		for p, meta := range r.projects {
@@ -95,20 +109,36 @@ func (r *resolver) dotnet(f string) ([]runner.Command, error) {
 		}
 	}
 	var targets []string
+	var unrecognized []error
 	for p, meta := range r.projects {
-		if affected[p] && meta.Test {
+		if !affected[p] {
+			continue
+		}
+		if meta.Test {
 			targets = append(targets, p)
+		} else if !meta.NotTest && namedLikeTests(p) {
+			// Dropping it silently would report a ready plan that skips tests.
+			unrecognized = append(unrecognized, fmt.Errorf("%s is named like a test project but declares no recognized test framework; set IsTestProject or add a suite mapping", p))
 		}
 	}
+	sort.Slice(unrecognized, func(i, j int) bool { return unrecognized[i].Error() < unrecognized[j].Error() })
 	if len(targets) == 0 {
-		return nil, errors.Join(append(r.projectGraphIssues(), fmt.Errorf("no test project references %s (including transitively)", owner))...)
+		return nil, errors.Join(append(append(r.projectGraphIssues(), unrecognized...), fmt.Errorf("no test project covers %s (including transitively)", f))...)
 	}
 	sort.Strings(targets)
 	var cmds []runner.Command
 	for _, p := range targets {
 		cmds = append(cmds, runner.Command{Cwd: ".", Lang: "dotnet", Argv: []string{"dotnet", "test", "./" + p}, Reason: "whole test project from static ProjectReference superset (conditional literal edges included)"})
 	}
-	return cmds, errors.Join(r.projectGraphIssues()...)
+	return cmds, errors.Join(append(r.projectGraphIssues(), unrecognized...)...)
+}
+
+// namedLikeTests reports the .NET naming convention for a runnable test project
+// (Shop.Tests, Shop.UnitTests). Shop.Tests.Common is a helper library.
+func namedLikeTests(p string) bool {
+	name := strings.ToLower(strings.TrimSuffix(path.Base(p), path.Ext(p)))
+	last := name[strings.LastIndexByte(name, '.')+1:]
+	return last == "test" || strings.HasSuffix(last, "tests") || last == "specs"
 }
 
 // Report repository-wide uncertainty once per Build; every known target is

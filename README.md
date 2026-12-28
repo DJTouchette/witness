@@ -35,6 +35,13 @@ and skipped high-fan-out traversal. History-only matches remain recommendations,
 not proof of coverage. Rust files with inline test attributes are candidates even
 when their filenames do not end in `_test.rs`.
 
+C# files are linked by the type names they use, under C#'s visibility rules
+(enclosing namespaces, global and implicit usings, qualified names, extension
+methods) and the project reference graph, not by `using` directives. Dependencies
+no source names, such as reflection, assembly-scanned handlers and HTTP routes,
+are invisible to it: such files are reported `unmapped`, and plans still cover
+them by project.
+
 `--depth`, `--min-score`, `--max`, `--co-change-min`, and `--fan-out-cap` tune the
 ranking. `--kind`, `--exclude`, and `--signals` filter the ranked list. A zero
 `--max` removes the result cap; zero `--depth` disables the import walk.
@@ -87,7 +94,7 @@ The default planner uses:
 | Stack | Scope and command |
 |---|---|
 | Rust | Nearest `Cargo.toml` and reverse in-repository Cargo path dependencies; `cargo test --manifest-path ...`, `--workspace` for workspace manifests. No `.rs` path/name filters. |
-| .NET | Actual `.csproj`/`.fsproj`/`.vbproj` ownership, test SDK/framework evidence and transitive `ProjectReference` closure; one `dotnet test ./actual.csproj` per test project. |
+| .NET | Actual `.csproj`/`.fsproj`/`.vbproj` ownership, test SDK/framework evidence transitive `ProjectReference` closure, and linked `Compile`/content items; one `dotnet test ./actual.csproj` per test project. |
 | JavaScript/TypeScript | Nearest package and test config; declared Vitest, Jest or Playwright dependency; package manager from `packageManager`/lockfiles. Vitest runs once, Jest watch is disabled. No unconditional Jest or implicit npx installation. |
 | Go/Python/Ruby/Elixir/JVM | Existing precise selectors when the selection has no reported gaps and an owning manifest is known; otherwise whole owning manifest suites. |
 | PHP/Dart/Swift | Whole manifest-backed suites through the existing language adapters. |
@@ -188,6 +195,7 @@ errors for planning/launch/cancellation failures. The embedded CLI exports
 make test
 make vet
 make build
+WITNESS_DOTNET=$(which dotnet) go test ./internal/e2e -run AgainstDotnet  # needs an SDK and NuGet
 witness audit audits/representative.json --root /path/to/Work
 ```
 
