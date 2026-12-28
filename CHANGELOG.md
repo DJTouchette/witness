@@ -27,8 +27,15 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- C# plans narrow `dotnet test` to the affected test classes with
+  `--filter "FullyQualifiedName~..."`, following references without the ranked
+  list's depth or count limits. Tests that can reach hosts, assembly scanning or
+  other runtime wiring always run. The whole project still runs whenever
+  coverage is uncertain, and the command's `reason` says why. Narrowed plans
+  report `coverage: selection`.
 - `TestCSharpSelectionAgainstDotnet` (opt-in, `WITNESS_DOTNET`) breaks fixture
-  sources one at a time and checks selection against real `dotnet test` failures.
+  sources one at a time and checks that the planned commands report the same
+  failures as running every test.
 
 ## [0.6.0] — 2026-10-03
 

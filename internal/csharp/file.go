@@ -8,16 +8,20 @@ import (
 
 // file is what one source file declares and mentions.
 type file struct {
-	namespaces map[string]bool // declared, innermost name fully qualified
-	usings     map[string]bool // namespaces and `using static` types
-	globals    map[string]bool // `global using`, visible project-wide
-	types      map[string]bool // declared type names
-	extensions map[string]bool // declared extension methods
-	names      map[string]bool // unqualified identifiers
-	qualified  map[string]bool // "Qualifier.Name"
-	calls      map[string]bool // ".Name(" or ".Name<"
-	bases      map[string][]string
-	attributes map[string]bool
+	namespaces     map[string]bool // declared, innermost name fully qualified
+	usings         map[string]bool // namespaces and `using static` types
+	globals        map[string]bool // `global using`, visible project-wide
+	types          map[string]bool // declared type names
+	extensions     map[string]bool // declared extension methods
+	names          map[string]bool // unqualified identifiers
+	qualified      map[string]bool // "Qualifier.Name"
+	calls          map[string]bool // ".Name", called or passed as a method group
+	aliases        map[string]string
+	globalAlias    map[string]string
+	assembly       bool // carries [assembly: ...] or [module: ...]
+	extensionBlock bool // C# 14 extension(...) members, whose names are not indexed
+	bases          map[string][]string
+	attributes     map[string]bool
 }
 
 func newFile() *file {
@@ -25,7 +29,7 @@ func newFile() *file {
 		namespaces: map[string]bool{}, usings: map[string]bool{}, globals: map[string]bool{},
 		types: map[string]bool{}, extensions: map[string]bool{}, names: map[string]bool{},
 		qualified: map[string]bool{}, calls: map[string]bool{}, bases: map[string][]string{},
-		attributes: map[string]bool{},
+		attributes: map[string]bool{}, aliases: map[string]string{}, globalAlias: map[string]string{},
 	}
 }
 
@@ -150,9 +154,37 @@ func parse(src string) *file {
 				p.extension(i - 1)
 			}
 		}
+		if t.text == "extension" && (p.text(i+1) == "(" || p.text(i+1) == "<") {
+			p.f.extensionBlock = true
+		}
 		p.mention(i)
 	}
+	p.impliedCalls()
 	return p.f
+}
+
+// syntaxCalls maps a keyword to the methods the compiler may call for it. When
+// they are extension methods, the calling file never spells their names.
+var syntaxCalls = map[string][]string{
+	"foreach": {"GetEnumerator", "GetAsyncEnumerator"},
+	"await":   {"GetAwaiter", "GetAsyncEnumerator"},
+	"from": {"Select", "SelectMany", "Where", "Join", "GroupJoin", "GroupBy", "Cast",
+		"OrderBy", "OrderByDescending", "ThenBy", "ThenByDescending"},
+	"fixed": {"GetPinnableReference"},
+}
+
+func (p *parser) impliedCalls() {
+	for keyword, methods := range syntaxCalls {
+		if p.f.names[keyword] {
+			for _, m := range methods {
+				p.f.calls[m] = true
+			}
+		}
+	}
+	// Deconstruction has no keyword to look for, and collection
+	// initializers and expressions call Add.
+	p.f.calls["Deconstruct"] = true
+	p.f.calls["Add"] = true
 }
 
 func (p *parser) usingDirective(i int) (int, bool) {
@@ -172,6 +204,11 @@ func (p *parser) usingDirective(i int) (int, bool) {
 		name, end := p.dotted(j)
 		if name == "" || !strings.Contains(name, ".") && p.text(end) == "(" || name == "new" || name == "await" {
 			return i, false
+		}
+		if p.text(i-1) == "global" {
+			p.f.globalAlias[p.text(j-2)] = name
+		} else {
+			p.f.aliases[p.text(j-2)] = name
 		}
 		// The alias target may be a type or a namespace, with type arguments.
 		into[name] = true
@@ -199,6 +236,9 @@ func (f *file) mentionQualified(name string) {
 
 func (p *parser) attributes(i int) {
 	if p.ident(i) && p.text(i+1) == ":" && p.text(i+2) != ":" {
+		if t := p.text(i); t == "assembly" || t == "module" {
+			p.f.assembly = true
+		}
 		i += 2
 	}
 	for {
@@ -307,9 +347,7 @@ func (p *parser) mention(i int) {
 	if p.ident(i - 2) {
 		p.f.qualified[p.text(i-2)+"."+name] = true
 	}
-	if n := p.text(i + 1); n == "(" || n == "<" {
-		p.f.calls[name] = true
-	}
+	p.f.calls[name] = true
 }
 
 var (

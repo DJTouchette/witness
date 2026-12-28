@@ -100,7 +100,7 @@ func (s *msScan) file(f string, conditional bool) {
 	switch sdk, _, _ := strings.Cut(doc.attr("Sdk"), "/"); sdk {
 	case "", "Microsoft.NET.Sdk", "Microsoft.NET.Sdk.Web", "Microsoft.NET.Sdk.Worker", "Microsoft.NET.Sdk.Razor", "Microsoft.NET.Sdk.BlazorWebAssembly":
 	case "MSTest.Sdk":
-		s.result.Test = true
+		s.result.Test, s.result.Platform = true, true
 	default:
 		s.issue(f, "custom SDK requires explicit suite mappings: "+doc.attr("Sdk"))
 	}
@@ -122,6 +122,9 @@ func (s *msScan) nodes(nodes []msNode, f string, conditional, inTarget bool) {
 				}
 				if key == "istestproject" && (!ok || !strings.EqualFold(value, "false")) {
 					s.result.Test = true
+				}
+				if strings.Contains(key, "testingplatform") || key == "enablemstestrunner" || key == "enablenunitrunner" {
+					s.result.Platform = true
 				}
 				if key == "istestproject" {
 					s.result.NotTest = ok && !cond && !target && p.attr("Condition") == "" && strings.EqualFold(value, "false")
@@ -176,6 +179,12 @@ func (s *msScan) nodes(nodes []msNode, f string, conditional, inTarget bool) {
 			switch strings.ToLower(n.attr("Include")) {
 			case "microsoft.net.test.sdk", "xunit", "xunit.v3", "nunit", "mstest", "mstest.testframework", "tunit":
 				s.result.Test = true
+			}
+			switch strings.ToLower(n.attr("Include")) {
+			case "microsoft.net.test.sdk":
+				s.result.VSTest = true
+			case "tunit":
+				s.result.Platform = true
 			}
 		case "Compile", "Content", "EmbeddedResource", "None", "AdditionalFiles":
 			if !target { // target-time items are build outputs, not repository sources

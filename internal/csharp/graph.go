@@ -39,6 +39,7 @@ type project struct {
 	open bool            // references could not all be read: assume it sees everything
 	// globals holds <Using Include> items and `global using` directives.
 	globals map[string]bool
+	aliases map[string]string
 }
 
 // Graph is the reference index of one repository.
@@ -51,6 +52,9 @@ type Graph struct {
 	testAttrs map[string]bool
 	testBases map[string]bool
 	typeNames map[string]bool // "Namespace.Type"
+	declared  map[string]bool // short names of every declared type
+	testDirs  map[string]bool // projects holding at least one test
+	unread    []string        // sources too large to index
 }
 
 // Load reads every C# and Razor file below root.
@@ -63,7 +67,7 @@ func Load(root string) (*Graph, error) {
 		}
 		if d.IsDir() {
 			name := d.Name()
-			if p != root && (strings.HasPrefix(name, ".") || name == "bin" || name == "obj" || name == "node_modules") {
+			if p != root && (strings.HasPrefix(name, ".") || name == "node_modules" || (name == "bin" || name == "obj") && holdsProject(filepath.Dir(p))) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -96,6 +100,13 @@ func Load(root string) (*Graph, error) {
 	return g, nil
 }
 
+// holdsProject reports whether dir contains a project, whose bin and obj are
+// build output. Elsewhere those are ordinary directory names the SDK compiles.
+func holdsProject(dir string) bool {
+	m, _ := filepath.Glob(filepath.Join(dir, "*.*proj"))
+	return len(m) > 0
+}
+
 func (g *Graph) read(root string, sources []string) error {
 	parsed := make([]*file, len(sources))
 	errs := make([]error, len(sources))
@@ -126,6 +137,9 @@ func (g *Graph) read(root string, sources []string) error {
 	for i, rel := range sources {
 		if errs[i] != nil {
 			return errs[i]
+		}
+		if parsed[i] == nil {
+			g.unread = append(g.unread, rel)
 		}
 		if f := parsed[i]; f != nil {
 			// Top-level statements compile into a global Program, the type
@@ -163,7 +177,7 @@ func (g *Graph) loadProjects(root string, manifests []string) {
 		}
 		p := g.projects[dir]
 		if p == nil {
-			p = &project{refs: map[string]bool{}, globals: map[string]bool{}}
+			p = &project{refs: map[string]bool{}, globals: map[string]bool{}, aliases: map[string]string{}}
 			g.projects[dir] = p
 		}
 		// Linked sources are compiled in without any project reference.
@@ -201,6 +215,9 @@ func (g *Graph) loadProjects(root string, manifests []string) {
 		if p := g.projects[g.owner[rel]]; p != nil {
 			for u := range f.globals {
 				p.globals[u] = true
+			}
+			for a, target := range f.globalAlias {
+				p.aliases[a] = target
 			}
 		}
 	}
@@ -271,11 +288,13 @@ type declaration struct {
 
 func (g *Graph) link() {
 	types, extensions := map[string][]declaration{}, map[string][]declaration{}
+	byFullName := map[string][]string{}
 	g.typeNames = map[string]bool{}
 	for rel, f := range g.files {
 		for ns := range f.namespaces {
 			for n := range f.types {
 				g.typeNames[ns+"."+n] = true
+				byFullName[ns+"."+n] = append(byFullName[ns+"."+n], rel)
 			}
 		}
 		for n := range f.types {
@@ -304,6 +323,24 @@ func (g *Graph) link() {
 		for q := range f.qualified {
 			dot := strings.LastIndexByte(q, '.')
 			connect(types[q[dot+1:]], q[:dot])
+			target := f.aliases[q[:dot]]
+			if target == "" && g.projects[g.owner[rel]] != nil {
+				target = g.projects[g.owner[rel]].aliases[q[:dot]]
+			}
+			if target != "" { // Models.Order, where Models = Shop.Models
+				connect(types[q[dot+1:]], target)
+			}
+		}
+		// `global using static T` and `global using X = T` let any file in the
+		// project use T without naming it.
+		if p := g.projects[g.owner[rel]]; p != nil {
+			for u := range p.globals {
+				for _, d := range byFullName[u] {
+					if d != rel && g.reaches(g.owner[rel], g.owner[d]) {
+						targets[d] = true
+					}
+				}
+			}
 		}
 		for n := range f.calls {
 			connect(extensions[n], "")
@@ -427,6 +464,7 @@ func (g *Graph) findTests() {
 			}
 		}
 	}
+	g.declared, g.testDirs = map[string]bool{}, map[string]bool{}
 	hasTests := func(f *file) bool {
 		for a := range f.attributes {
 			if isAttr(a) {
@@ -435,8 +473,12 @@ func (g *Graph) findTests() {
 		}
 		return false
 	}
-	for _, f := range g.files {
+	for rel, f := range g.files {
+		for t := range f.types {
+			g.declared[t] = true
+		}
 		if hasTests(f) {
+			g.testDirs[g.owner[rel]] = true
 			for t := range f.types {
 				g.testBases[t] = true
 			}
