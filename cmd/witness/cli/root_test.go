@@ -1072,8 +1072,8 @@ func TestRunPropagatesTheRunnerExitCode(t *testing.T) {
 	}
 }
 
-// A deleted file is not in recon's index, so its dependents cannot be resolved
-// and an empty selection proves nothing.
+// Only what imports a deleted file can be found, not everything it can break, so
+// no selection proves that a deletion is covered.
 func TestRunTreatsDeletionsAsUnproven(t *testing.T) {
 	repo := newTestRepo(t)
 	t.Chdir(repo)

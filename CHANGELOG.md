@@ -7,6 +7,19 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Fixed
+
+- A test added after recon first indexed the repository is linked to what it
+  imports. It previously stayed invisible until the index was rebuilt, so
+  changing the code it covers could report nothing to run. The same goes for
+  every import edge that changed without its own file being edited: a file added
+  to a package, a moved C# namespace, a new `go.mod` or `tsconfig.json` path.
+- Tests that depend on a deleted file are found whether or not the index had
+  seen the file. A cold index, as in CI, previously selected none of them. A
+  deletion still widens a run to the full suite.
+- Co-change ties are ranked in path order, so `--max` keeps the same tests from
+  one run to the next.
+
 ## [0.7.0] — 2026-12-28
 
 ### Fixed
