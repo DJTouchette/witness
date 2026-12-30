@@ -425,7 +425,7 @@ Anything after '--' is appended to the test runner's arguments, so
 'witness run --since main -- -race' runs the selection with the race detector.
 
 When witness cannot prove the selection covers the change — a recon error, a
-file missing from the index, a deleted file whose dependents cannot be resolved,
+file missing from the index, a deleted file,
 or nothing selected at all while changed files went uncovered — --fallback
 decides what happens. It defaults to running the whole suite rather than exiting
 0 on a selection nobody can vouch for; use --fallback=none in a pre-commit hook,
@@ -624,7 +624,7 @@ func unprovenReasons(result *selector.SelectResult, deleted []string, requireCov
 			n, strings.Join(result.Summary.NotIndexed, " ")))
 	}
 	if n := len(deleted); n > 0 {
-		reasons = append(reasons, fmt.Sprintf("%d changed file(s) were deleted, so their dependents cannot be resolved: %s",
+		reasons = append(reasons, fmt.Sprintf("%d changed file(s) were deleted, and their importers' tests may not be all that they break: %s",
 			n, strings.Join(deleted, " ")))
 	}
 	if n := len(result.Summary.Unmapped); n > 0 {

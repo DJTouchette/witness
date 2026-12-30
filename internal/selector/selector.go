@@ -60,6 +60,12 @@ func Select(r RepoIntel, changedFiles []string, opts SelectOptions) (*SelectResu
 		}
 	}
 
+	// A deleted file is in no index, but the tests of whatever used it are the
+	// ones the deletion can break. Recon has to be told to answer for it.
+	if d, ok := r.(interface{ IncludeDeleted([]string) error }); ok {
+		noteErr(d.IncludeDeleted(changedFiles), "IncludeDeleted", strings.Join(changedFiles, " "))
+	}
+
 	// Recon links C# files by using directives alone, which misses every
 	// reference C# resolves through an enclosing namespace, a global using or a
 	// qualified name. Witness adds those edges itself.

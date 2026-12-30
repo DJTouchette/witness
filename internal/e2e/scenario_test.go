@@ -34,15 +34,21 @@ func TestDeletedFileStillSelectsItsDependentsTests(t *testing.T) {
 	}
 }
 
-// The same deletion against a cold index — recon has never seen the file, so
-// there is no import edge left to follow. Witness cannot find the dependents;
-// what it must not do is call that an empty change set and exit 0.
+// The same deletion against a cold index, which has never seen the file. The
+// dependents have to be found all the same: a CI runner starts cold, and it must
+// not select differently from the machine the change was written on. A deletion
+// is still never proof of coverage, so a runnable selection widens to the suite.
 func TestDeletedFileWithColdIndexFailsClosed(t *testing.T) {
 	r := newRepo(t, "go")
 	if err := os.RemoveAll(filepath.Join(r.root, ".recon")); err != nil {
 		t.Fatalf("dropping the recon cache: %v", err)
 	}
 	r.remove(t, "internal/mathx/mathx.go")
+
+	paths := r.run(t, "select", "--format", "paths")
+	if !strings.Contains(paths.stdout, "calc/calc_test.go") {
+		t.Errorf("REGRESSION (cold deletion): selected %q, want calc/calc_test.go, as with a warm index", strings.TrimSpace(paths.stdout))
+	}
 
 	full := r.run(t, "select", "--format", "exec")
 	if got := strings.TrimSpace(full.stdout); got != "go test ./..." {
@@ -52,6 +58,32 @@ func TestDeletedFileWithColdIndexFailsClosed(t *testing.T) {
 	fail := r.run(t, "select", "--format", "exec", "--fallback", "fail")
 	if fail.code == 0 {
 		t.Errorf("REGRESSION (fail open): --fallback=fail exited 0 on an unresolvable deletion; stdout=%q stderr=%q", fail.stdout, fail.stderr)
+	}
+}
+
+// Recon's cache is warm on every run but the first. A test added since then has
+// to be linked to what it imports, or changing that code reports nothing to run
+// on the one machine where the test was just written.
+func TestTestAddedAfterIndexingIsSelected(t *testing.T) {
+	r := newRepo(t, "go")
+	r.warm(t)
+	r.write(t, "flows/flows_test.go", `package flows
+
+import (
+	"testing"
+
+	"example.test/calc/internal/mathx"
+)
+
+func TestFlow(t *testing.T) { _ = mathx.Add(1, 2) }
+`)
+	r.commit(t, "add a flow test")
+	r.append(t, "internal/mathx/mathx.go", "\n// touched\n")
+
+	res := r.run(t, "select", "--format", "paths")
+	if !strings.Contains(res.stdout, "flows/flows_test.go") {
+		t.Errorf("REGRESSION (stale index): changing mathx.go selected %q, want flows/flows_test.go, which was added after recon indexed the repo",
+			strings.TrimSpace(res.stdout))
 	}
 }
 
