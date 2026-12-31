@@ -7,6 +7,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.7.1] — 2026-12-31
+
 ### Fixed
 
 - A test added after recon first indexed the repository is linked to what it
@@ -447,7 +449,8 @@ Read this section before upgrading. Two of these will change what your CI does.
 - `witness select` with `json`, `paths` and `exec` output.
 - Go library API (`pkg/witness`) and embeddable CLI (`pkg/embedded`).
 
-[Unreleased]: https://github.com/DJTouchette/witness/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/DJTouchette/witness/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/DJTouchette/witness/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/DJTouchette/witness/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/DJTouchette/witness/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/DJTouchette/witness/compare/v0.4.2...v0.5.0

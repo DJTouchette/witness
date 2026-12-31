@@ -3,7 +3,7 @@ module github.com/djtouchette/witness
 go 1.25.4
 
 require (
-	github.com/djtouchette/recon v0.13.3-0.20261230185433-9485d63b005a
+	github.com/djtouchette/recon v0.13.3
 	github.com/spf13/cobra v1.10.2
 )
 
